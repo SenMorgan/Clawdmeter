@@ -15,6 +15,32 @@
 
 static XPowersPMU pmu;
 
+// PKEY events in INTSTS2. Read with a checked transaction: XPowersLib's
+// getIrqStatus() turns a failed read into 0xFF, which reads as every PWR
+// event at once (phantom presses whenever the bus is busy).
+#define PKEY_SHORT    ((uint8_t)(XPOWERS_AXP2101_PKEY_SHORT_IRQ >> 8))
+#define PKEY_LONG     ((uint8_t)(XPOWERS_AXP2101_PKEY_LONG_IRQ >> 8))
+#define PKEY_POSITIVE ((uint8_t)(XPOWERS_AXP2101_PKEY_POSITIVE_IRQ >> 8))
+
+// Read INTSTS2 and clear exactly the bits seen (write 1 to clear), so an
+// event arriving in between isn't lost. False when the read failed: the
+// AXP2101 NACKs about once a minute (with or without the candle), and the
+// bits stay latched for the next poll.
+static bool read_pkey_irq(uint8_t& st) {
+    Wire.beginTransmission(AXP2101_ADDR);
+    Wire.write(XPOWERS_AXP2101_INTSTS2);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom((uint8_t)AXP2101_ADDR, (uint8_t)1) != 1) return false;
+    st = Wire.read();
+    if (st) {
+        Wire.beginTransmission(AXP2101_ADDR);
+        Wire.write(XPOWERS_AXP2101_INTSTS2);
+        Wire.write(st);
+        Wire.endTransmission();
+    }
+    return true;
+}
+
 static int      cached_pct        = -1;
 static bool     cached_charging   = false;
 static bool     cached_vbus       = false;
@@ -69,11 +95,12 @@ void power_hal_tick(void) {
     }
     if (now - last_pwr_ms >= PWR_POLL_MS) {
         last_pwr_ms = now;
-        pmu.getIrqStatus();
-        if (pmu.isPekeyShortPressIrq())    pwr_pressed_flag  = true;
-        if (pmu.isPekeyLongPressIrq())     pwr_long_flag     = true;
-        if (pmu.isPekeyPositiveIrq())      pwr_released_flag = true;
-        pmu.clearIrqStatus();
+        uint8_t st;
+        if (read_pkey_irq(st)) {
+            if (st & PKEY_SHORT)    pwr_pressed_flag  = true;
+            if (st & PKEY_LONG)     pwr_long_flag     = true;
+            if (st & PKEY_POSITIVE) pwr_released_flag = true;
+        }
     }
 }
 
