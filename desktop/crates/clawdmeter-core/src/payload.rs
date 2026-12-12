@@ -75,9 +75,14 @@ pub struct Payload {
     /// Local wall-clock epoch (UTC epoch shifted by the local offset).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub t: Option<i64>,
-    /// Hour format, 12 or 24.
+    /// Hour format, 12 or 24: the title clock's (`t`), else the reset lines' (`lt`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tf: Option<u8>,
+    /// Local wall-clock epoch for the reset lines alone, sent instead of `t`
+    /// while the title clock is off and `rt` asks for the time. Older
+    /// firmware ignores it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lt: Option<i64>,
     /// 1 = the session-reset chime may sound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub c: Option<u8>,
@@ -170,9 +175,9 @@ pub struct Payload {
 
 /// Every key [`Payload`] can emit, in serialization order.
 pub const PAYLOAD_KEYS: &[&str] = &[
-    "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "an", "al", "rc", "rx", "tp", "pd", "rd", "t", "tf", "c", "ok",
-    "b", "m", "x", "a", "e", "es", "n", "rp", "lv", "aa", "pm", "rt", "ss", "pk", "ds", "qs", "qe", "k1", "k2", "k3",
-    "th", "fc",
+    "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "an", "al", "rc", "rx", "tp", "pd", "rd", "t", "tf", "lt", "c",
+    "ok", "b", "m", "x", "a", "e", "es", "n", "rp", "lv", "aa", "pm", "rt", "ss", "pk", "ds", "qs", "qe", "k1", "k2",
+    "k3", "th", "fc",
 ];
 
 /// The fast-clock keys added in v0.4 (old firmware ignores them).
@@ -204,8 +209,11 @@ pub fn account_name(dir: &std::path::Path, home: Option<&std::path::Path>) -> St
     }
 }
 
+/// To the nearest second first: the endpoint's resets fall a fraction short
+/// of the minute (`01:59:59.879`), and cut to 01:59:59 they would round to
+/// the minute before for the device's clock time once a minute in sixty.
 fn minutes_until(at: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
-    minutes_left((at - now).num_seconds())
+    minutes_left(((at - now).num_milliseconds() + 500).div_euclid(1000))
 }
 
 /// Whole minutes in `secs`, as the device is sent them (`sr`, `wr`):
@@ -470,6 +478,20 @@ mod tests {
 
     fn at(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn a_reset_a_fraction_short_of_the_minute_reads_as_that_minute() {
+        // The device's clock time: (now + mins * 60 + 29) / 60 * 60
+        // (`reset_text.cpp`). Every whole second of a few hours before an
+        // endpoint reset that falls just short of 02:00 must read 02:00.
+        let reset = at("2026-11-07T01:59:59.879601+00:00");
+        let two = at("2026-11-07T02:00:00Z").timestamp();
+        for back in 31..4 * 3600 {
+            let now = DateTime::from_timestamp(two - back, 0).unwrap();
+            let mins = minutes_until(reset, now);
+            assert_eq!((now.timestamp() + mins * 60 + 29) / 60 * 60, two, "{back} s before");
+        }
     }
 
     fn p(json: &str) -> Payload {
@@ -867,6 +889,7 @@ mod tests {
             rd: Some("Oct 1".into()),
             t: Some(5),
             tf: Some(24),
+            lt: Some(6),
             c: Some(1),
             ok: true,
             b: Some(1),

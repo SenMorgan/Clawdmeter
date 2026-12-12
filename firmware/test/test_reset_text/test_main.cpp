@@ -79,28 +79,76 @@ static int wide_seven(const char* s, void*) {
     return w;
 }
 
-// The widest line of each mode decides, whatever the reset.
-static void test_fits_the_widest_line(void) {
-    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_COUNTDOWN, 12, ten_each, nullptr, 0));
-    // "Resets 4d 20h (Wed 10:00pm)": 27 glyphs.
-    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_BOTH, 12, ten_each, nullptr, 270));
-    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_BOTH, 12, ten_each, nullptr, 269));
-    // "Resets 4d 20h (Wed 20:00)": 25.
-    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_BOTH, 24, ten_each, nullptr, 250));
-    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_BOTH, 24, ten_each, nullptr, 249));
-    // "Resets Wed 10:00pm": 18.
-    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_CLOCK, 12, ten_each, nullptr, 180));
-    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_CLOCK, 12, ten_each, nullptr, 179));
-    // "Resets Wed 20:00": 16.
-    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_CLOCK, 24, ten_each, nullptr, 160));
-    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_CLOCK, 24, ten_each, nullptr, 159));
+static void expect_fit(ResetTextMode mode, int fmt, bool day, int glyphs) {
+    TEST_ASSERT_TRUE(reset_text_fits(mode, fmt, day, ten_each, nullptr, glyphs * 10));
+    TEST_ASSERT_FALSE(reset_text_fits(mode, fmt, day, ten_each, nullptr, glyphs * 10 - 1));
 }
 
-// Each position takes the widest digit it can hold: "Resets 7d 17h (Wed
-// 77:77)" has six 7s (days 1-7, any hours digit, a 24-hour clock's four).
+// The widest line of each mode and form decides, whatever the reset.
+static void test_fits_the_widest_line(void) {
+    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_COUNTDOWN, 12, true, ten_each, nullptr, 0));
+    expect_fit(RESET_TEXT_BOTH, 12, true, 27);     // "Resets 7d 23h (Wed 10:00pm)"
+    expect_fit(RESET_TEXT_BOTH, 12, false, 24);    // "Resets 23h 59m (10:00pm)"
+    expect_fit(RESET_TEXT_BOTH, 24, true, 25);     // "Resets 7d 23h (Wed 23:00)"
+    expect_fit(RESET_TEXT_BOTH, 24, false, 22);    // "Resets 23h 59m (23:00)"
+    expect_fit(RESET_TEXT_CLOCK, 12, true, 18);    // "Resets Wed 10:00pm"
+    expect_fit(RESET_TEXT_CLOCK, 12, false, 17);   // "Resets at 10:00pm"
+    expect_fit(RESET_TEXT_CLOCK, 24, true, 16);    // "Resets Wed 23:00"
+    expect_fit(RESET_TEXT_CLOCK, 24, false, 15);   // "Resets at 23:00"
+}
+
+// Too narrow for Both, a line keeps its time and drops the countdown; too
+// narrow for that, the countdown.
+static void test_shown_falls_back_to_the_clock(void) {
+    TEST_ASSERT_EQUAL(RESET_TEXT_BOTH, reset_text_shown(RESET_TEXT_BOTH, 12, true, ten_each, nullptr, 270));
+    TEST_ASSERT_EQUAL(RESET_TEXT_CLOCK, reset_text_shown(RESET_TEXT_BOTH, 12, true, ten_each, nullptr, 269));
+    TEST_ASSERT_EQUAL(RESET_TEXT_BOTH, reset_text_shown(RESET_TEXT_BOTH, 12, false, ten_each, nullptr, 269));
+    TEST_ASSERT_EQUAL(RESET_TEXT_CLOCK, reset_text_shown(RESET_TEXT_BOTH, 12, true, ten_each, nullptr, 180));
+    TEST_ASSERT_EQUAL(RESET_TEXT_COUNTDOWN, reset_text_shown(RESET_TEXT_BOTH, 12, true, ten_each, nullptr, 179));
+    TEST_ASSERT_EQUAL(RESET_TEXT_COUNTDOWN, reset_text_shown(RESET_TEXT_CLOCK, 12, true, ten_each, nullptr, 179));
+    TEST_ASSERT_EQUAL(RESET_TEXT_COUNTDOWN, reset_text_shown(RESET_TEXT_COUNTDOWN, 12, false, ten_each, nullptr, 999));
+}
+
+// Every glyph 10 px, a 9 twice that.
+static int wide_nine(const char* s, void*) {
+    int w = 0;
+    for (; *s; s++) w += *s == '9' ? 20 : 10;
+    return w;
+}
+
+// Each position takes the widest digit it can really hold: "Resets 7d 17h
+// (Wed 17:07)" has four 7s (days 1-7, the hours' units, the clock's hours
+// and minutes' units; a minute's tens is 0-5).
 static void test_fits_takes_the_widest_digits(void) {
-    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_BOTH, 24, wide_seven, nullptr, 310));
-    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_BOTH, 24, wide_seven, nullptr, 309));
+    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_BOTH, 24, true, wide_seven, nullptr, 290));
+    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_BOTH, 24, true, wide_seven, nullptr, 289));
+}
+
+// A 12-hour clock's hours are 10-12 at their widest, never 19: "Resets 7d
+// 19h (Wed 10:09pm)" has two 9s, the countdown's hours and the minutes' units.
+static void test_fits_takes_only_real_hours(void) {
+    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_BOTH, 12, true, wide_nine, nullptr, 290));
+    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_BOTH, 12, true, wide_nine, nullptr, 289));
+}
+
+// Every glyph 10 px, a 0 twice that (Styrene's widest digit).
+static int wide_zero(const char* s, void*) {
+    int w = 0;
+    for (; *s; s++) w += *s == '0' ? 20 : 10;
+    return w;
+}
+
+// The 24-hour clock pads its hours: "Resets 7d 10h (Wed 00:00)" has five 0s.
+static void test_fits_takes_padded_hours(void) {
+    TEST_ASSERT_TRUE(reset_text_fits(RESET_TEXT_BOTH, 24, true, wide_zero, nullptr, 300));
+    TEST_ASSERT_FALSE(reset_text_fits(RESET_TEXT_BOTH, 24, true, wide_zero, nullptr, 299));
+}
+
+// Due or past (a poll missed the reset): the clock would only echo the
+// current minute, so every mode counts down.
+static void test_due_is_the_countdown(void) {
+    TEST_ASSERT_EQUAL_STRING("Resets in 0m", line(RESET_TEXT_CLOCK, 0, 12));
+    TEST_ASSERT_EQUAL_STRING("Resets in 0m", line(RESET_TEXT_BOTH, 0, 24));
 }
 
 int main(int, char**) {
@@ -112,6 +160,10 @@ int main(int, char**) {
     RUN_TEST(test_no_clock_is_the_countdown);
     RUN_TEST(test_rounds_to_the_minute);
     RUN_TEST(test_fits_the_widest_line);
+    RUN_TEST(test_shown_falls_back_to_the_clock);
     RUN_TEST(test_fits_takes_the_widest_digits);
+    RUN_TEST(test_fits_takes_only_real_hours);
+    RUN_TEST(test_fits_takes_padded_hours);
+    RUN_TEST(test_due_is_the_countdown);
     return UNITY_END();
 }

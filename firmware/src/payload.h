@@ -10,6 +10,8 @@
 // has_event_seq false, sessions -1, replay false).
 //
 //   s  sr  w  wr  st  c  b  m  x  acct  tp  pd  rd  t  tf  ok   (long-standing)
+//   lt  local wall-clock epoch for the reset lines alone, sent instead of t
+//       while the title clock is off (tf is its hour format); 0 absent
 //   acct "pro" (default), "ent" (s/sr = spend), "week" (no 5-hour limit: s/sr
 //        arrive as 0/-1 for older firmware; w/wr are copied into the session
 //        fields and shown alone in the first card)

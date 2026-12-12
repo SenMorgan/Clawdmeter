@@ -77,10 +77,13 @@ static void check_apart(const char* what, Box a, Box b) {
 
 static int text_w(const lv_font_t* f, const char* s) { return layout_text_width(f, s); }
 static int reset_w(const char* s, void*) { return layout_text_width(L.reset_font, s); }
-// Whether `mode`'s widest reset line fits both cards, as ui.cpp asks.
-static bool reset_fits(ResetTextMode mode, int clock_fmt) {
+// The mode a reset line of that form is drawn in on both cards, as ui.cpp asks.
+static ResetTextMode reset_shown(ResetTextMode mode, int clock_fmt, bool day) {
     const int w = (L.card[1].w > 0 && L.card[1].w < L.card[0].w ? L.card[1].w : L.card[0].w) - 2 * L.pad_x;
-    return reset_text_fits(mode, clock_fmt, reset_w, nullptr, w);
+    return reset_text_shown(mode, clock_fmt, day, reset_w, nullptr, w);
+}
+static const char* mode_name(ResetTextMode m) {
+    return m == RESET_TEXT_BOTH ? "both" : m == RESET_TEXT_CLOCK ? "clock" : "countdown";
 }
 // Ink height of a line of digits or capitals: the line box minus the descender.
 static int ink_h(const lv_font_t* f) { return f->line_height - f->base_line; }
@@ -245,6 +248,10 @@ static void test_large_480x480(void) {
     TEST_ASSERT_EQUAL_INT16(100, L.pair_y);
     TEST_ASSERT_EQUAL_INT16(230, L.pair_line_y[3]);
     TEST_ASSERT_EQUAL_PTR(PILL_TEXT, L.pills);
+    // Both fits under a day out; a 12-hour weekday line keeps only its time.
+    TEST_ASSERT_EQUAL(RESET_TEXT_BOTH, reset_shown(RESET_TEXT_BOTH, 12, false));
+    TEST_ASSERT_EQUAL(RESET_TEXT_CLOCK, reset_shown(RESET_TEXT_BOTH, 12, true));
+    TEST_ASSERT_EQUAL(RESET_TEXT_BOTH, reset_shown(RESET_TEXT_BOTH, 24, true));
 }
 
 static void test_compact_368x448(void) {
@@ -282,10 +289,11 @@ static void test_medium_320x480(void) {
     TEST_ASSERT_EQUAL_PTR(&font_mono_24, L.status_font);
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
     // Room for every reset line: "Resets 4d 20h (Wed 10:00pm)" is the widest.
-    for (int fmt : { 12, 24 }) {
-        TEST_ASSERT_TRUE(reset_fits(RESET_TEXT_CLOCK, fmt));
-        TEST_ASSERT_TRUE(reset_fits(RESET_TEXT_BOTH, fmt));
-    }
+    for (int fmt : { 12, 24 })
+        for (bool day : { false, true }) {
+            TEST_ASSERT_EQUAL(RESET_TEXT_CLOCK, reset_shown(RESET_TEXT_CLOCK, fmt, day));
+            TEST_ASSERT_EQUAL(RESET_TEXT_BOTH, reset_shown(RESET_TEXT_BOTH, fmt, day));
+        }
 }
 
 static void test_large_410x502(void) {
@@ -378,10 +386,14 @@ static void print_layouts(void) {
                  p.name, L.resets_title, L.resets_ticket, L.resets_cols, L.resets_rows,
                  L.resets_font->line_height, L.resets_chip_h, L.resets_gap, L.resets_chips_y);
         TEST_MESSAGE(msg);
-        snprintf(msg, sizeof(msg), "%-22s reset time: clock %s/%s, both %s/%s (12 h/24 h)", p.name,
-                 reset_fits(RESET_TEXT_CLOCK, 12) ? "yes" : "no", reset_fits(RESET_TEXT_CLOCK, 24) ? "yes" : "no",
-                 reset_fits(RESET_TEXT_BOTH, 12) ? "yes" : "no", reset_fits(RESET_TEXT_BOTH, 24) ? "yes" : "no");
-        TEST_MESSAGE(msg);
+        for (int fmt : { 12, 24 }) {
+            snprintf(msg, sizeof(msg), "%-22s reset time %d h (under a day / days): clock %s/%s, both %s/%s",
+                     p.name, fmt, mode_name(reset_shown(RESET_TEXT_CLOCK, fmt, false)),
+                     mode_name(reset_shown(RESET_TEXT_CLOCK, fmt, true)),
+                     mode_name(reset_shown(RESET_TEXT_BOTH, fmt, false)),
+                     mode_name(reset_shown(RESET_TEXT_BOTH, fmt, true)));
+            TEST_MESSAGE(msg);
+        }
     }
 }
 

@@ -344,12 +344,12 @@ impl DisplaySleep {
 /// `reset_time`: how the device's meters say when a window resets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResetTime {
-    /// "Resets in 2h 46m" (default).
+    /// "Resets in 4h 16m" (default).
     #[default]
     Countdown,
-    /// "Resets at 10:50am", "Resets Sat 8:00pm" a day or more out.
+    /// "Resets at 4:40pm", "Resets Thu 9:00pm" a day or more out.
     Clock,
-    /// "Resets 2h 46m (10:50am)".
+    /// "Resets 4h 16m (4:40pm)".
     Both,
 }
 

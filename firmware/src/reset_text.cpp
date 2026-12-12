@@ -43,7 +43,9 @@ void reset_text_format(char* buf, size_t len, ResetTextMode mode, int mins, long
     }
     char count[16];
     format_count(count, sizeof(count), mins);
-    if (mode == RESET_TEXT_COUNTDOWN || epoch <= 0) {
+    // At 0 the reset is due or past (a poll that missed it): the clock would
+    // only echo the current minute.
+    if (mode == RESET_TEXT_COUNTDOWN || epoch <= 0 || mins == 0) {
         snprintf(buf, len, "Resets in %s", count);
         return;
     }
@@ -68,41 +70,58 @@ static char widest_digit(char lo, char hi, ResetTextWidth width, void* ctx) {
     return best;
 }
 
-// Placeholders for the digits a position can hold: # any, D days 1-7, T the
-// countdown hours' tens 1-2, N a minute's tens 1-5. The 12-hour clock's
-// widest hours are 10-12, so its tens digit is always 1.
+// Placeholders for the digits a position can hold: # any, D days 1-7, N an
+// unpadded minute's tens 1-5, M a padded minute's tens 0-5, F the units of
+// hours 20-23, Z the units of the 12-hour clock's 10-12. A two-digit hour is
+// 1# or 2F (and 0# on the padded 24-hour clock), so templates come in each;
+// one-digit forms are narrower.
 static void fill(char* s, ResetTextWidth width, void* ctx) {
     for (; *s; s++) {
         if (*s == '#') *s = widest_digit('0', '9', width, ctx);
         else if (*s == 'D') *s = widest_digit('1', '7', width, ctx);
-        else if (*s == 'T') *s = widest_digit('1', '2', width, ctx);
         else if (*s == 'N') *s = widest_digit('1', '5', width, ctx);
+        else if (*s == 'M') *s = widest_digit('0', '5', width, ctx);
+        else if (*s == 'F') *s = widest_digit('0', '3', width, ctx);
+        else if (*s == 'Z') *s = widest_digit('0', '2', width, ctx);
     }
 }
 
-bool reset_text_fits(ResetTextMode mode, int clock_fmt, ResetTextWidth width, void* ctx, int max_w) {
+bool reset_text_fits(ResetTextMode mode, int clock_fmt, bool day, ResetTextWidth width, void* ctx, int max_w) {
     if (mode == RESET_TEXT_COUNTDOWN) return true;
-    const char* day = DAYS[0];
-    for (const char* d : DAYS)
-        if (width(d, ctx) > width(day, ctx)) day = d;
-    const char* const counts[] = {"N#m", "T#h N#m", "Dd T#h"};
-    const char* const clocks12[] = {"1#:##am", "1#:##pm"};
-    const char* const clocks24[] = {"##:##"};
+    const char* wday = nullptr;
+    if (day) {
+        wday = DAYS[0];
+        for (const char* d : DAYS)
+            if (width(d, ctx) > width(wday, ctx)) wday = d;
+    }
+    const char* const counts_short[] = {"N#m", "1#h N#m", "2Fh N#m"};
+    const char* const counts_day[] = {"Dd 1#h", "Dd 2Fh"};
+    const char* const* counts = day ? counts_day : counts_short;
+    const int n_counts = day ? 2 : 3;
+    const char* const clocks12[] = {"1Z:M#am", "1Z:M#pm"};
+    const char* const clocks24[] = {"0#:M#", "1#:M#", "2F:M#"};   // padded: 00-09
     const char* const* clocks = clock_fmt == 12 ? clocks12 : clocks24;
-    const int n_clocks = clock_fmt == 12 ? 2 : 1;
-    for (const char* count_tmpl : counts) {
+    const int n_clocks = clock_fmt == 12 ? 2 : 3;
+    for (int c = 0; c < n_counts; c++) {
         char count[16];
-        snprintf(count, sizeof(count), "%s", count_tmpl);
+        snprintf(count, sizeof(count), "%s", counts[c]);
         fill(count, width, ctx);
-        const bool with_day = count_tmpl[0] == 'D';
         for (int i = 0; i < n_clocks; i++) {
             char clock[12];
             snprintf(clock, sizeof(clock), "%s", clocks[i]);
             fill(clock, width, ctx);
             char line[64];
-            compose(line, sizeof(line), mode, count, with_day ? day : nullptr, clock);
+            compose(line, sizeof(line), mode, count, wday, clock);
             if (width(line, ctx) > max_w) return false;
         }
     }
     return true;
+}
+
+ResetTextMode reset_text_shown(ResetTextMode mode, int clock_fmt, bool day, ResetTextWidth width, void* ctx,
+                               int max_w) {
+    if (reset_text_fits(mode, clock_fmt, day, width, ctx, max_w)) return mode;
+    if (mode == RESET_TEXT_BOTH && reset_text_fits(RESET_TEXT_CLOCK, clock_fmt, day, width, ctx, max_w))
+        return RESET_TEXT_CLOCK;
+    return RESET_TEXT_COUNTDOWN;
 }

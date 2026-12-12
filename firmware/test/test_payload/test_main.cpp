@@ -174,6 +174,17 @@ static void test_reset_text(void) {
     TEST_ASSERT_EQUAL_INT(RESET_TEXT_COUNTDOWN, d.reset_text);   // a mode this firmware doesn't know
 }
 
+// `lt`: the time for the reset lines alone, while the title clock is off.
+static void test_reset_epoch(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"s\":5}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT32(0, d.reset_epoch);
+    TEST_ASSERT_TRUE(payload_parse("{\"lt\":1797062640,\"tf\":12}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT32(1797062640L, d.reset_epoch);
+    TEST_ASSERT_EQUAL_INT32(0, d.clock_epoch);     // the title clock stays off
+    TEST_ASSERT_EQUAL_INT(12, d.clock_fmt);
+}
+
 static void test_display_sleep(void) {
     UsageData d;
     TEST_ASSERT_TRUE(payload_parse("{\"s\":5}", &d, nullptr));
@@ -404,6 +415,7 @@ int main(void) {
     RUN_TEST(test_pace_marker);
     RUN_TEST(test_screensaver);
     RUN_TEST(test_reset_text);
+    RUN_TEST(test_reset_epoch);
     RUN_TEST(test_display_sleep);
     RUN_TEST(test_button_actions);
     RUN_TEST(test_theme);

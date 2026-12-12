@@ -393,32 +393,38 @@ static void place_fable(const FableOverlay& f, int fable_pct, int value) {
 static void hide_fable(const FableOverlay& f) { lv_obj_add_flag(f.clip, LV_OBJ_FLAG_HIDDEN); }
 
 static ResetTextMode reset_text_mode = RESET_TEXT_COUNTDOWN;
+// The reset lines' time, as of the last payload: the title clock's (`t`), else
+// `lt`, which the app sends while the title clock is off. 0 = none.
+static long reset_epoch = 0;
+static int  reset_fmt = 24;
 
 static int reset_font_width(const char* s, void*) { return layout_text_width(L.reset_font, s); }
 
-// The mode the reset lines are drawn in: the chosen one while the app sends
-// the clock and that mode's widest line fits both cards, else the countdown.
-// One answer for both lines, so they always read alike.
-static ResetTextMode shown_reset_text(void) {
-    if (reset_text_mode == RESET_TEXT_COUNTDOWN || clock_base_epoch <= 0) return RESET_TEXT_COUNTDOWN;
+// The mode a reset line is drawn in while the app sends the clock: the chosen
+// one if its widest line of that form (under a day, or a day or more out)
+// fits the narrower card, else Both's clock alone, else the countdown. Both
+// cards get the same answer for the same form.
+static ResetTextMode shown_reset_text(bool day) {
+    if (reset_text_mode == RESET_TEXT_COUNTDOWN || reset_epoch <= 0) return RESET_TEXT_COUNTDOWN;
     const int w0 = L.card[0].w, w1 = L.card[1].w;
     const int inner = (w1 > 0 && w1 < w0 ? w1 : w0) - 2 * L.pad_x;
-    // Measuring every digit takes a few hundred glyph lookups: keep the answer
-    // until the mode, the clock format or the room changes.
+    // Measuring every digit takes a few hundred glyph lookups: keep each
+    // form's answer until the mode, the clock format or the room changes.
     static int fit_key = -1;
-    static bool fits = false;
-    const int key = (inner << 8) | (clock_fmt << 2) | reset_text_mode;
+    static ResetTextMode shown[2];
+    const int key = (inner << 8) | (reset_fmt << 2) | reset_text_mode;
     if (key != fit_key) {
-        fits = reset_text_fits(reset_text_mode, clock_fmt, reset_font_width, nullptr, inner);
+        for (int d = 0; d < 2; d++)
+            shown[d] = reset_text_shown(reset_text_mode, reset_fmt, d, reset_font_width, nullptr, inner);
         fit_key = key;
     }
-    return fits ? reset_text_mode : RESET_TEXT_COUNTDOWN;
+    return shown[day];
 }
 
 // `none`: what a missing reset time means (-1 in the payload): the session
 // window hasn't started, the weekly one is unknown.
 static void format_reset_time(int mins, char* buf, size_t len, const char* none) {
-    reset_text_format(buf, len, shown_reset_text(), mins, clock_base_epoch, clock_fmt, none);
+    reset_text_format(buf, len, shown_reset_text(mins >= 1440), mins, reset_epoch, reset_fmt, none);
 }
 
 static void draw_session_reset(const UsageData* d) {
@@ -1075,6 +1081,8 @@ void ui_update(const UsageData* data) {
         lv_label_set_text(lbl_title, "Usage");
         apply_title_font();
     }
+    reset_epoch = data->clock_epoch > 0 ? data->clock_epoch : data->reset_epoch;
+    reset_fmt = data->clock_fmt;
 
     int s_pct = (int)(data->session_pct + 0.5f);
     const bool resets_card = codex_resets_card(data);

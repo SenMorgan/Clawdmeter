@@ -91,7 +91,8 @@ The app writes one complete JSON object per write to RX
 (`4c41555a-…-0002`); the firmware buffer is 512 B and the app caps writes at
 500. Every write is a full update. Fields and UUIDs: `docs/protocol.md`.
 
-- Usage: `s sr w wr wf st acct tp pd rd t tf c ok`. `sr`/`wr` = -1 means not
+- Usage: `s sr w wr wf st acct tp pd rd t tf lt c ok` (`lt`: the time for
+  the reset lines alone, sent instead of `t` while the clock is off). `sr`/`wr` = -1 means not
   started or unknown. `wf` is Fable's weekly % of its own limit, drawn
   inside the weekly bar at half its width (`FABLE_WEEKLY_SHARE_PCT` on both
   sides); absent = unknown, never 0. `acct:"ent"` is a spend-capped
