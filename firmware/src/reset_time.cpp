@@ -1,11 +1,11 @@
-#include "reset_text.h"
+#include "reset_time.h"
 #include <stdio.h>
 #include <time.h>
 
 static const char* const DAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 
-ResetTextMode reset_text_mode_clamp(int v) {
-    return v == RESET_TEXT_CLOCK || v == RESET_TEXT_BOTH ? (ResetTextMode)v : RESET_TEXT_COUNTDOWN;
+ResetTimeMode reset_time_mode_clamp(int v) {
+    return v == RESET_TIME_TIME || v == RESET_TIME_BOTH ? (ResetTimeMode)v : RESET_TIME_COUNTDOWN;
 }
 
 static void format_count(char* buf, size_t len, int mins) {
@@ -25,8 +25,8 @@ static void format_clock(char* buf, size_t len, int clock_fmt, int hour, int min
 }
 
 // The clock part, with the weekday a day or more out.
-static void compose(char* buf, size_t len, ResetTextMode mode, const char* count, const char* day, const char* clock) {
-    if (mode == RESET_TEXT_CLOCK) {
+static void compose(char* buf, size_t len, ResetTimeMode mode, const char* count, const char* day, const char* clock) {
+    if (mode == RESET_TIME_TIME) {
         if (day) snprintf(buf, len, "Resets %s %s", day, clock);
         else snprintf(buf, len, "Resets at %s", clock);
     } else {
@@ -35,8 +35,8 @@ static void compose(char* buf, size_t len, ResetTextMode mode, const char* count
     }
 }
 
-void reset_text_format(char* buf, size_t len, ResetTextMode mode, int mins, long epoch, int clock_fmt,
-                       const char* none) {
+void reset_time_format(char* buf, size_t len, ResetTimeMode mode, int mins, long epoch, int shift,
+                       int clock_fmt, const char* none) {
     if (mins < 0) {
         snprintf(buf, len, "%s", none);
         return;
@@ -45,14 +45,15 @@ void reset_text_format(char* buf, size_t len, ResetTextMode mode, int mins, long
     format_count(count, sizeof(count), mins);
     // At 0 the reset is due or past (a poll that missed it): the clock would
     // only echo the current minute.
-    if (mode == RESET_TEXT_COUNTDOWN || epoch <= 0 || mins == 0) {
+    if (mode == RESET_TIME_COUNTDOWN || epoch <= 0 || mins == 0) {
         snprintf(buf, len, "Resets in %s", count);
         return;
     }
     // The app rounds `mins` to the nearest minute (half up) and the epoch
     // carries seconds, so the reset is in [sum - 30 s, sum + 30 s). Resets fall
-    // on whole minutes: the one minute in that range is (sum + 29) / 60.
-    const time_t at = (time_t)((epoch + (long)mins * 60 + 29) / 60 * 60);
+    // on whole minutes: the one minute in that range is (sum + 29) / 60. A
+    // daylight-saving change before the reset moves its wall clock by `shift`.
+    const time_t at = (time_t)((epoch + (long)mins * 60 + 29) / 60 * 60 + (long)shift * 60);
     struct tm t;
     gmtime_r(&at, &t);   // the epoch is local wall-clock already
     char clock[12];
@@ -61,7 +62,7 @@ void reset_text_format(char* buf, size_t len, ResetTextMode mode, int mins, long
 }
 
 // The widest digit from lo to hi.
-static char widest_digit(char lo, char hi, ResetTextWidth width, void* ctx) {
+static char widest_digit(char lo, char hi, ResetTimeWidth width, void* ctx) {
     char best = lo;
     for (char c = lo + 1; c <= hi; c++) {
         const char a[2] = {best, 0}, b[2] = {c, 0};
@@ -75,7 +76,7 @@ static char widest_digit(char lo, char hi, ResetTextWidth width, void* ctx) {
 // hours 20-23, Z the units of the 12-hour clock's 10-12. A two-digit hour is
 // 1# or 2F (and 0# on the padded 24-hour clock), so templates come in each;
 // one-digit forms are narrower.
-static void fill(char* s, ResetTextWidth width, void* ctx) {
+static void fill(char* s, ResetTimeWidth width, void* ctx) {
     for (; *s; s++) {
         if (*s == '#') *s = widest_digit('0', '9', width, ctx);
         else if (*s == 'D') *s = widest_digit('1', '7', width, ctx);
@@ -86,8 +87,8 @@ static void fill(char* s, ResetTextWidth width, void* ctx) {
     }
 }
 
-bool reset_text_fits(ResetTextMode mode, int clock_fmt, bool day, ResetTextWidth width, void* ctx, int max_w) {
-    if (mode == RESET_TEXT_COUNTDOWN) return true;
+bool reset_time_fits(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx, int max_w) {
+    if (mode == RESET_TIME_COUNTDOWN) return true;
     const char* wday = nullptr;
     if (day) {
         wday = DAYS[0];
@@ -118,10 +119,10 @@ bool reset_text_fits(ResetTextMode mode, int clock_fmt, bool day, ResetTextWidth
     return true;
 }
 
-ResetTextMode reset_text_shown(ResetTextMode mode, int clock_fmt, bool day, ResetTextWidth width, void* ctx,
+ResetTimeMode reset_time_shown(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx,
                                int max_w) {
-    if (reset_text_fits(mode, clock_fmt, day, width, ctx, max_w)) return mode;
-    if (mode == RESET_TEXT_BOTH && reset_text_fits(RESET_TEXT_CLOCK, clock_fmt, day, width, ctx, max_w))
-        return RESET_TEXT_CLOCK;
-    return RESET_TEXT_COUNTDOWN;
+    if (reset_time_fits(mode, clock_fmt, day, width, ctx, max_w)) return mode;
+    if (mode == RESET_TIME_BOTH && reset_time_fits(RESET_TIME_TIME, clock_fmt, day, width, ctx, max_w))
+        return RESET_TIME_TIME;
+    return RESET_TIME_COUNTDOWN;
 }

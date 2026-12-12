@@ -83,6 +83,15 @@ pub struct Payload {
     /// firmware ignores it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lt: Option<i64>,
+    /// Minutes the local clock moves before the session reset, a
+    /// daylight-saving change ([`clock_shift`]): the device adds it to the
+    /// reset's wall-clock time. Sent only when not 0, while `rt` asks for
+    /// the time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub so: Option<i32>,
+    /// The same before the weekly reset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wo: Option<i32>,
     /// 1 = the session-reset chime may sound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub c: Option<u8>,
@@ -175,9 +184,9 @@ pub struct Payload {
 
 /// Every key [`Payload`] can emit, in serialization order.
 pub const PAYLOAD_KEYS: &[&str] = &[
-    "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "an", "al", "rc", "rx", "tp", "pd", "rd", "t", "tf", "lt", "c",
-    "ok", "b", "m", "x", "a", "e", "es", "n", "rp", "lv", "aa", "pm", "rt", "ss", "pk", "ds", "qs", "qe", "k1", "k2",
-    "k3", "th", "fc",
+    "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "an", "al", "rc", "rx", "tp", "pd", "rd", "t", "tf", "lt", "so",
+    "wo", "c", "ok", "b", "m", "x", "a", "e", "es", "n", "rp", "lv", "aa", "pm", "rt", "ss", "pk", "ds", "qs", "qe",
+    "k1", "k2", "k3", "th", "fc",
 ];
 
 /// The fast-clock keys added in v0.4 (old firmware ignores them).
@@ -209,11 +218,28 @@ pub fn account_name(dir: &std::path::Path, home: Option<&std::path::Path>) -> St
     }
 }
 
-/// To the nearest second first: the endpoint's resets fall a fraction short
-/// of the minute (`01:59:59.879`), and cut to 01:59:59 they would round to
-/// the minute before for the device's clock time once a minute in sixty.
+/// Minutes the local clock in `tz` moves between `now` and `at` (`so`/`wo`):
+/// the offset in force at `at` less today's, e.g. -60 across the change back
+/// to winter time. `None` when it doesn't move.
+pub fn clock_shift<Tz: TimeZone>(at: DateTime<Utc>, now: DateTime<Utc>, tz: &Tz) -> Option<i32> {
+    use chrono::Offset;
+    let offset = |t: DateTime<Utc>| t.with_timezone(tz).offset().fix().local_minus_utc();
+    Some((offset(at) - offset(now)) / 60).filter(|&m| m != 0)
+}
+
+/// From the reset's nearest minute to the whole second of `now` that `t` /
+/// `lt` carry. The device draws the reset time as that second plus these
+/// minutes, rounded to the minute, which lands on the reset's minute at
+/// every second of a write only when the reset is a whole minute: Claude's
+/// fall a fraction short of one (`01:59:59.879`), Codex's on any second.
 fn minutes_until(at: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
-    minutes_left(((at - now).num_milliseconds() + 500).div_euclid(1000))
+    minutes_left(reset_minute(at) - now.timestamp())
+}
+
+/// A reset as unix seconds, at its nearest whole minute, as `minutes_until`
+/// counts to it, so the app's own countdowns agree with the device's.
+pub fn reset_minute(at: DateTime<Utc>) -> i64 {
+    (at.timestamp_millis() + 30_000).div_euclid(60_000) * 60
 }
 
 /// Whole minutes in `secs`, as the device is sent them (`sr`, `wr`):
@@ -377,6 +403,9 @@ impl Payload {
             Some(win) => (win.pct, win.resets_at.map_or(-1, |t| minutes_until(t, now))),
             None => (0, -1),
         };
+        let shift = |win: &Option<crate::usage::Window>| {
+            win.as_ref().and_then(|w| w.resets_at).and_then(|t| clock_shift(t, now, tz))
+        };
         // No 5-hour limit: `s`/`sr` stay "not started", so firmware that
         // doesn't know "week" draws exactly what it always did; newer
         // firmware shows `w`/`wr` alone and follows the week.
@@ -386,6 +415,9 @@ impl Payload {
             sr: Some(sr),
             w: Some(w),
             wr: Some(wr),
+            // Dropped by the engine unless `rt` asks for the time.
+            so: if sr > 0 { shift(&r.session) } else { None },
+            wo: if wr > 0 { shift(&r.week) } else { None },
             // Fable is Claude's: a Codex payload never carries `wf`.
             wf: r.fable().filter(|_| r.provider == Provider::Claude).map(|f| f.pct),
             st: Some(st.to_owned()),
@@ -481,16 +513,51 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_a_fraction_short_of_the_minute_reads_as_that_minute() {
-        // The device's clock time: (now + mins * 60 + 29) / 60 * 60
-        // (`reset_text.cpp`). Every whole second of a few hours before an
-        // endpoint reset that falls just short of 02:00 must read 02:00.
-        let reset = at("2026-11-07T01:59:59.879601+00:00");
+    fn a_daylight_saving_change_before_a_reset_is_sent_as_its_shift() {
+        use chrono_tz::America::Los_Angeles;
+        // Sat 31 Oct 2026, noon PDT (UTC-7). The session resets the same
+        // afternoon; the week Thu 5 Nov 05:00Z, after the change to PST
+        // (UTC-8): Wed 4 Nov 9:00pm, not 10:00pm.
+        let now = at("2026-10-31T19:00:00Z");
+        let reading = UsageReading {
+            session: Some(Window { pct: 10, resets_at: Some(at("2026-10-31T22:59:59.879Z")) }),
+            week: Some(Window { pct: 20, resets_at: Some(at("2026-11-05T05:00:00Z")) }),
+            ..Default::default()
+        };
+        let p = Payload::from_reading_in(&reading, now, &Los_Angeles);
+        assert_eq!((p.so, p.wo), (None, Some(-60)));
+        // What the device draws (`reset_time.cpp`), from `lt` (now, PDT).
+        let lt = now.timestamp() - 7 * 3600;
+        let drawn = (lt + p.wr.unwrap() * 60 + 29) / 60 * 60 + i64::from(p.wo.unwrap()) * 60;
+        let wall = chrono::NaiveDateTime::parse_from_str("2026-11-04 21:00", "%Y-%m-%d %H:%M").unwrap();
+        assert_eq!(drawn, wall.and_utc().timestamp());
+        // A due window carries none.
+        let due = UsageReading { week: Some(Window { pct: 20, resets_at: Some(now) }), ..reading };
+        assert_eq!(Payload::from_reading_in(&due, now, &Los_Angeles).wo, None);
+    }
+
+    #[test]
+    fn a_reset_off_the_minute_reads_as_its_nearest_minute_at_every_second() {
+        // The device's reset time: (t + mins * 60 + 29) / 60 * 60
+        // (`reset_time.cpp`), `t` the write's whole second. Claude's endpoint
+        // resets fall just short of the minute; Codex's on any second.
         let two = at("2026-11-07T02:00:00Z").timestamp();
-        for back in 31..4 * 3600 {
-            let now = DateTime::from_timestamp(two - back, 0).unwrap();
-            let mins = minutes_until(reset, now);
-            assert_eq!((now.timestamp() + mins * 60 + 29) / 60 * 60, two, "{back} s before");
+        for (reset, minute) in [
+            ("2026-11-07T01:59:59.879601+00:00", two),
+            ("2026-11-07T02:00:04Z", two),
+            ("2026-11-07T02:00:29.9Z", two),
+            ("2026-11-07T02:00:30Z", two + 60),
+            ("2026-11-07T02:00:45Z", two + 60),
+        ] {
+            let reset = at(reset);
+            for back in 91..4 * 3600 {
+                // A fraction into the second, as a real write's clock is.
+                let now = DateTime::from_timestamp(two - back, 700_000_000).unwrap();
+                let mins = minutes_until(reset, now);
+                assert_eq!((now.timestamp() + mins * 60 + 29) / 60 * 60, minute, "{reset}, {back} s before");
+            }
+            // The app's own countdowns count to the same minute.
+            assert_eq!(reset_minute(reset), minute);
         }
     }
 
@@ -858,6 +925,18 @@ mod tests {
         let spend =
             Payload { acct: Some("ent".into()), tp: Some(100), pd: Some(31), rd: Some("Sep 30".into()), ..common };
         for pl in [claude, codex, spend] {
+            // A daylight-saving change before both resets adds `so`/`wo`.
+            // The Codex write then runs past 500 and gives up the end of the
+            // alert text, never the shift, the chime or a date the device shows.
+            let dst = Payload { so: Some(-60), wo: Some(-60), ..pl.clone() };
+            let data = dst.encode(500);
+            assert!(data.len() <= 500, "{} bytes with so/wo", data.len());
+            let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!((v["so"].as_i64(), v["wo"].as_i64(), v["b"].as_i64()), (Some(-60), Some(-60), Some(1)));
+            let m = v["m"].as_str().unwrap_or_default();
+            assert!(pl.m.as_deref().unwrap().starts_with(m.trim_end_matches("...")), "{m:?}");
+            assert!(v["rx"].as_array().is_none_or(|rx| rx.len() >= RX_DEVICE_MAX));
+
             let data = pl.encode(500);
             assert!(data.len() <= 500, "{} bytes", data.len());
             // Everything as it was but the dates past the device's six.
@@ -890,6 +969,8 @@ mod tests {
             t: Some(5),
             tf: Some(24),
             lt: Some(6),
+            so: Some(60),
+            wo: Some(-60),
             c: Some(1),
             ok: true,
             b: Some(1),

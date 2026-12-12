@@ -228,9 +228,10 @@ is faked behind `FlashHardware`.
   default 3: the Device page's Animation silliness slider, sent as `lv`),
   `attention_anim` (`off`/`10s`/`30s`/`2m`, default `2m`, sent as `aa`
   seconds), `pace_marker` (default off, sent as `pm`), `reset_time`
-  (`countdown`/`clock`/`both`, default `countdown`, sent as `rt` 0–2; with
+  (`countdown`/`time`/`both`, default `countdown`, sent as `rt` 0–2; with
   `clock` off and `rt` 1 or 2 the time goes as `lt` with the host's `tf`,
-  not `t`, so the title stays "Usage"), `screensaver`
+  not `t`, so the title stays "Usage"; a daylight-saving change before a
+  reset goes as `so`/`wo`, the minutes the clock moves), `screensaver`
   (`off`/`2m`/`5m`/`10m`/`30m`, default `10m`, sent as `ss` minutes) and
   `tap_face` (default on, sent as `pk`), both on the Device page,
   `display_sleep` (`off`/`quiet`/`computer`, default off, sent as `ds` 0–2:

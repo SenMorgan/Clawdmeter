@@ -2716,7 +2716,7 @@ fn reset_time_label(r: ResetTime) -> &'static str {
         ResetTime::Countdown => "Countdown",
         // Not "Clock": that's the title clock's setting just above, which
         // this doesn't need.
-        ResetTime::Clock => "Time",
+        ResetTime::Time => "Time",
         ResetTime::Both => "Both",
     }
 }

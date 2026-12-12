@@ -919,10 +919,11 @@ impl Engine {
         let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
         // With the title clock off, the reset lines still need the time to
         // say when a reset falls: `lt`, in this computer's hour format.
-        let reset_clock = (clock.is_none() && self.settings.reset_time != ResetTime::Countdown)
+        let reset_times = self.settings.reset_time != ResetTime::Countdown;
+        let reset_fields = (clock.is_none() && reset_times)
             .then(|| clock_fields(ClockMode::Auto, utc(now), host.utc_offset_secs, host.prefers_12h))
             .flatten();
-        let tf = clock.as_ref().or(reset_clock.as_ref()).map_or(0, |cf| cf.hour_format);
+        let tf = clock.as_ref().or(reset_fields.as_ref()).map_or(0, |cf| cf.hour_format);
         let prefs_changed = self.sent_lv != Some(self.settings.liveliness)
             || self.sent_aa != Some(aa)
             || self.sent_pm != Some(pm)
@@ -982,9 +983,12 @@ impl Engine {
             if let Some(cf) = clock {
                 p.t = Some(cf.local_epoch);
                 p.tf = Some(cf.hour_format);
-            } else if let Some(cf) = reset_clock {
+            } else if let Some(cf) = reset_fields {
                 p.lt = Some(cf.local_epoch);
                 p.tf = Some(cf.hour_format);
+            }
+            if !reset_times {
+                (p.so, p.wo) = (None, None);
             }
             if kind != WriteKind::Poll {
                 p.rp = Some(1);
@@ -1866,19 +1870,19 @@ mod tests {
 
     #[test]
     fn reset_time_without_the_title_clock_sends_lt() {
-        let mut e = Engine::new(settings("reset_time = clock\n"));
+        let mut e = Engine::new(settings("reset_time = time\n"));
         e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
         let p = write(&mut e, T0).unwrap().payload;
         assert_eq!((p.t, p.lt, p.tf), (None, Some(T0), Some(24)), "the time for the reset lines alone");
         assert!(write(&mut e, T0 + 1).is_none(), "the time moving on is nothing new");
         // The title clock carries the time itself.
-        e.update_settings(settings("reset_time = clock\nclock = 12\n"));
+        e.update_settings(settings("reset_time = time\nclock = 12\n"));
         let p = write(&mut e, T0 + 2).unwrap().payload;
         assert_eq!((p.t, p.lt, p.tf), (Some(T0 + 2), None, Some(12)));
         // The countdown needs no time.
         e.update_settings(settings("reset_time = countdown\n"));
         let p = write(&mut e, T0 + 3).unwrap().payload;
-        assert_eq!((p.t, p.lt, p.tf), (None, None, None));
+        assert_eq!((p.t, p.lt, p.tf, p.so, p.wo), (None, None, None, None, None));
         assert!(write(&mut e, T0 + 4).is_none());
     }
 
@@ -1897,7 +1901,6 @@ mod tests {
         assert_eq!((p.t, p.lt, p.tf), (None, Some(T0 + 4), Some(24)));
         assert!(write(&mut e, T0 + 5).is_none());
     }
-
     #[test]
     fn screensaver_and_tap_face_go_out_with_the_data_and_when_they_change() {
         let mut e = Engine::new(settings(""));

@@ -348,19 +348,19 @@ pub enum ResetTime {
     #[default]
     Countdown,
     /// "Resets at 4:40pm", "Resets Thu 9:00pm" a day or more out.
-    Clock,
+    Time,
     /// "Resets 4h 16m (4:40pm)".
     Both,
 }
 
 impl ResetTime {
     /// Every option, in the order the Device page shows them.
-    pub const ALL: [ResetTime; 3] = [ResetTime::Countdown, ResetTime::Clock, ResetTime::Both];
+    pub const ALL: [ResetTime; 3] = [ResetTime::Countdown, ResetTime::Time, ResetTime::Both];
 
     /// Parse a config value; anything unknown is `Countdown`.
     pub fn parse(v: &str) -> Self {
         match v.trim().to_ascii_lowercase().as_str() {
-            "clock" => ResetTime::Clock,
+            "time" => ResetTime::Time,
             "both" => ResetTime::Both,
             _ => ResetTime::Countdown,
         }
@@ -370,16 +370,16 @@ impl ResetTime {
     pub fn as_str(self) -> &'static str {
         match self {
             ResetTime::Countdown => "countdown",
-            ResetTime::Clock => "clock",
+            ResetTime::Time => "time",
             ResetTime::Both => "both",
         }
     }
 
-    /// The payload's `rt` (`firmware/src/reset_text.h`).
+    /// The payload's `rt` (`firmware/src/reset_time.h`).
     pub fn code(self) -> u8 {
         match self {
             ResetTime::Countdown => 0,
-            ResetTime::Clock => 1,
+            ResetTime::Time => 1,
             ResetTime::Both => 2,
         }
     }
@@ -1710,7 +1710,7 @@ mod tests {
     #[test]
     fn reset_time() {
         assert_eq!(settings("").reset_time, ResetTime::Countdown);
-        assert_eq!(settings("reset_time = Clock\n").reset_time, ResetTime::Clock);
+        assert_eq!(settings("reset_time = Time\n").reset_time, ResetTime::Time);
         assert_eq!(settings("reset_time = both\n").reset_time, ResetTime::Both);
         assert_eq!(settings("reset_time = on\n").reset_time, ResetTime::Countdown);
         let codes: Vec<u8> = ResetTime::ALL.iter().map(|r| r.code()).collect();
