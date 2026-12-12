@@ -677,7 +677,14 @@ mod tests {
         assert!(first.is_some());
         assert!(acquire_instance_lock(&paths).unwrap().is_none());
         drop(first);
-        assert!(acquire_instance_lock(&paths).unwrap().is_some());
+        // A process another test starts at this moment (the hooks tests run
+        // `sh`) can hold the lock's open file until it is under way, so the
+        // lock may outlive the drop by a moment (about 0.4 ms, measured).
+        let start = std::time::Instant::now();
+        while acquire_instance_lock(&paths).unwrap().is_none() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(5), "the lock outlived its file");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let _ = fs::remove_dir_all(dir);
     }
 
