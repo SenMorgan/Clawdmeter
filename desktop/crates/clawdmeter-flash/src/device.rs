@@ -807,8 +807,12 @@ mod tests {
             "This board has an ESP32-C6, but that firmware is for an ESP32-S3. Go back and pick your board again."
         );
         let p = DeviceError::PermissionDenied { port: "/dev/ttyACM0".into() }.to_string();
-        assert!(p.starts_with("No permission to open /dev/ttyACM0."));
-        #[cfg(target_os = "linux")]
-        assert!(p.contains("dialout"));
+        // Only Linux has a group to join; elsewhere the message names the port.
+        if cfg!(target_os = "linux") {
+            assert!(p.starts_with("No permission to open /dev/ttyACM0."));
+            assert!(p.contains("dialout"));
+        } else {
+            assert_eq!(p, "Permission denied for /dev/ttyACM0.");
+        }
     }
 }
